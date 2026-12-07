@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Каналы продаж — TicketFlow</title>
+<style>
+:root{font-family:Inter,system-ui,Segoe UI,Arial,sans-serif;color:#142233;background:#f3f6fa}*{box-sizing:border-box}body{margin:0}.top{background:#132b42;color:white;padding:22px max(22px,calc((100vw - 1120px)/2));display:flex;justify-content:space-between;align-items:center}.top a{color:#9be9d9;text-decoration:none}.wrap{max-width:1120px;margin:28px auto;padding:0 18px}.head{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:18px}.head h1{margin:0;font-size:25px}.card{background:white;border:1px solid #e0e8ef;border-radius:14px;padding:20px;margin:14px 0;box-shadow:0 7px 24px #22384d08}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}.field label{display:block;font-size:12px;color:#64778a;margin-bottom:6px}.field input,.field select{width:100%;height:40px;border:1px solid #ccd7e2;border-radius:8px;padding:8px 10px;font:inherit;background:#fff}button{border:0;background:#167b70;color:#fff;border-radius:8px;padding:10px 15px;font-weight:650;cursor:pointer;margin:8px 8px 0 0}button.alt{background:#e9eff4;color:#234056}button.dark{background:#35506b}button:disabled{opacity:.55}.row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.note{color:#68798a;font-size:13px;line-height:1.5}.table{width:100%;border-collapse:collapse;margin-top:12px;font-size:14px}.table th,.table td{text-align:left;padding:10px;border-bottom:1px solid #e7edf2}.table input[type=number]{width:82px;border:1px solid #cbd5df;border-radius:6px;padding:7px}.badge{background:#e5f6f1;color:#116454;padding:4px 8px;border-radius:99px;font-size:12px}.result{white-space:pre-wrap;background:#f1f5f9;padding:12px;border-radius:8px;font-size:13px;min-height:40px}.hidden{display:none}@media(max-width:650px){.table{font-size:12px}.table th,.table td{padding:7px}}
+</style>
+</head>
+<body>
+<header class="top"><strong>TicketFlow · управление продажами</strong><nav><a href="/dashboard">Кабинет</a>　<a href="/afisha">Афиша</a>　<a href="/login">Выход</a></nav></header>
+<main class="wrap">
+  <div class="head"><h1>Каналы, квоты и нагрузка</h1></div>
+  <p class="note">Квоты задают предельное число билетов на канал. Свободные квоты можно перераспределить автоматически; проданные и удерживаемые места остаются закреплены. Параметры очереди управляют допуском пользователей к резервированию.</p>
+  <section class="card"><div class="row"><h2 style="margin:0">Мероприятие</h2><button class="alt" onclick="loadEvents()">Обновить список</button></div>
+    <div class="grid" style="margin-top:14px"><div class="field"><label>Выберите мероприятие</label><select id="event" onchange="loadAll()"><option value="">Загрузка…</option></select></div><div class="field"><label>Состояние API</label><input id="api-state" readonly value="Ожидание"></div></div>
+  </section>
+  <section class="card"><div class="row"><h2 style="margin:0">Настройки старта продаж и очереди</h2><button onclick="saveSettings()">Сохранить настройки</button></div>
+    <div class="grid" style="margin-top:14px">
+      <div class="field"><label>Начало продаж</label><input id="sales-start" type="datetime-local"></div>
+      <div class="field"><label>Ожидаемая нагрузка (запросов/сек)</label><input id="expected-rps" type="number" min="1" value="100"></div>
+      <div class="field"><label>Класс спроса</label><select id="demand"><option value="normal">Обычный</option><option value="high">Повышенный</option><option value="extreme">Сверхвысокий</option></select></div>
+      <div class="field"><label>Виртуальная очередь</label><select id="queue-enabled"><option value="false">Выключена</option><option value="true">Включена</option></select></div>
+      <div class="field"><label>Одновременные допущенные сессии</label><input id="session-cap" type="number" min="1" value="500"></div>
+      <div class="field"><label>Пропусков в минуту</label><input id="queue-rate" type="number" min="1" value="60"></div>
+    </div>
+  </section>
+  <section class="card"><div class="row"><div><h2 style="margin:0">Квоты каналов</h2><p class="note">Начальные доли: сайт 60%, касса 20%, партнёры по 10%.</p></div><div><button class="alt" onclick="loadChannels()">Обновить</button><button class="dark" onclick="optimize()">Перераспределить автоматически</button><button onclick="saveQuotas()">Сохранить квоты</button></div></div>
+    <div id="quota-table" class="note">Выберите мероприятие.</div>
+  </section>
+  <section class="card"><div class="row"><h2 style="margin:0">Журнал и тест очереди</h2><div><button class="alt" onclick="loadHistory()">Показать историю квот</button><button onclick="joinQueue()">Встать в очередь</button></div></div>
+    <div class="grid" style="margin:12px 0"><div class="field"><label>Токен очереди</label><input id="queue-token" placeholder="появится после постановки"></div><div class="field"><label>Статус</label><input id="queue-state" readonly value="—"></div></div>
+    <button class="alt" onclick="checkQueue()">Обновить статус очереди</button><div id="history" class="result" style="margin-top:12px">История появится здесь.</div>
+  </section>
+</main>
+<script>
+let events = [], channels = [];
+const token = () => localStorage.getItem("token") || "";
+async function api(url, options={}) {
+  const response = await fetch(url,{...options,headers:{"Content-Type":"application/json",...(token()?{Authorization:"Bearer "+token()}:{}),...(options.headers||{})}});
+  const data = await response.json().catch(()=>({}));
+  if(!response.ok) throw new Error(data.detail || "Ошибка запроса ("+response.status+")");
+  return data;
+}
+function selectedId(){return Number(document.getElementById("event").value)}
+function notify(message){document.getElementById("api-state").value=message}
+async function loadEvents(){
+  try{
+    events=await api("/events/");
+    const select=document.getElementById("event"), old=select.value;
+    select.innerHTML='<option value="">Выберите…</option>'+events.map(e=>'<option value="'+e.id+'">'+e.title.replaceAll("<","&lt;")+'</option>').join("");
+    if(old && events.some(e=>e.id==old)) select.value=old;
+    if(!select.value && events.length) select.value=events[0].id;
+    await loadAll();
+  }catch(e){notify(e.message);}
+}
+async function loadAll(){
+  const id=selectedId(); if(!id)return;
+  const ev=events.find(e=>e.id===id);
+  if(ev){
+    document.getElementById("sales-start").value=ev.sales_start_at?new Date(ev.sales_start_at).toISOString().slice(0,16):"";
+    document.getElementById("expected-rps").value=ev.expected_rps||100;
+    document.getElementById("demand").value=ev.demand_class||"normal";
+    document.getElementById("queue-enabled").value=String(!!ev.waiting_room_enabled);
+    document.getElementById("session-cap").value=ev.max_active_sessions||500;
+    document.getElementById("queue-rate").value=ev.queue_release_per_minute||60;
+  }
+  await loadChannels();
+}
+async function saveSettings(){
+  try{
+    const id=selectedId(); if(!id)throw new Error("Сначала выберите мероприятие");
+    const local=document.getElementById("sales-start").value;
+    const data=await api("/events/"+id,{method:"PATCH",body:JSON.stringify({
+      sales_start_at:local?new Date(local).toISOString():null,
+      expected_rps:Number(document.getElementById("expected-rps").value),
+      demand_class:document.getElementById("demand").value,
+      waiting_room_enabled:document.getElementById("queue-enabled").value==="true",
+      max_active_sessions:Number(document.getElementById("session-cap").value),
+      queue_release_per_minute:Number(document.getElementById("queue-rate").value)
+    })});
+    notify("Настройки сохранены"); await loadEvents();
+  }catch(e){notify(e.message);}
+}
+async function loadChannels(){
+  try{
+    channels=await api("/sales/events/"+selectedId()+"/channels");
+    const rows=channels.map(c=>'<tr><td>'+c.name+'<br><small>'+c.code+' · комиссия '+c.commission_percent+'%</small></td><td>'+c.sold+'</td><td>'+c.held+'</td><td>'+c.available+'</td><td><input type="number" min="'+c.min_quota+'" max="'+c.max_quota+'" data-id="'+c.id+'" class="quota" value="'+c.quota+'"></td><td><input type="number" min="0" value="'+c.min_quota+'" data-min="'+c.id+'" class="minimum"></td><td><input type="number" min="0" value="'+c.max_quota+'" data-max="'+c.id+'" class="maximum"></td><td><input type="checkbox" data-lock="'+c.id+'" '+(c.locked?"checked":"")+'></td></tr>').join("");
+    document.getElementById("quota-table").innerHTML='<div style="overflow:auto"><table class="table"><thead><tr><th>Канал</th><th>Продано</th><th>Удерживается</th><th>Свободно</th><th>Всего</th><th>Мин.</th><th>Макс.</th><th>Фикс.</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+    notify("Каналы загружены");
+  }catch(e){notify(e.message);}
+}
+function collectQuotas(){return channels.map(c=>({channel_id:c.id,quota:Number(document.querySelector('[data-id="'+c.id+'"]').value),min_quota:Number(document.querySelector('[data-min="'+c.id+'"]').value),max_quota:Number(document.querySelector('[data-max="'+c.id+'"]').value),locked:document.querySelector('[data-lock="'+c.id+'"]').checked}));}
+async function saveQuotas(){try{const data=await api("/sales/events/"+selectedId()+"/quotas",{method:"PUT",body:JSON.stringify({items:collectQuotas()})});channels=data.channels;await loadChannels();notify("Квоты сохранены");}catch(e){notify(e.message);}}
+async function optimize(){try{const data=await api("/sales/events/"+selectedId()+"/optimize",{method:"POST",body:"{}"});channels=data.channels;await loadChannels();notify("Квоты распределены по скорости продаж и комиссии");await loadHistory();}catch(e){notify(e.message);}}
+async function loadHistory(){try{const rows=await api("/sales/events/"+selectedId()+"/quota-history");document.getElementById("history").textContent=rows.length?rows.map(x=>x.channel+": "+x.old_quota+" → "+x.new_quota+" — "+x.reason+" ("+(x.changed_at||"")+")").join("\n"):"Изменений пока нет.";}catch(e){document.getElementById("history").textContent=e.message;}}
+async function joinQueue(){try{const data=await api("/sales/events/"+selectedId()+"/queue",{method:"POST",body:"{}"});document.getElementById("queue-token").value=data.queue_token||"";document.getElementById("queue-state").value=data.status==="admitted"?"Допущен":data.status+" · позиция "+data.position;notify("Очередь: "+data.status);}catch(e){notify(e.message);}}
+async function checkQueue(){try{const value=document.getElementById("queue-token").value;if(!value)throw new Error("Сначала получите токен очереди");const data=await api("/sales/queue/"+encodeURIComponent(value));document.getElementById("queue-state").value=data.status==="admitted"?"Допущен до "+data.expires_at:data.status+" · позиция "+data.position;}catch(e){notify(e.message);}}
+loadEvents();
+</script>
+</body></html>

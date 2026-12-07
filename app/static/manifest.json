@@ -1,0 +1,10 @@
+{
+  "name": "TicketFlow — проверка билетов",
+  "short_name": "TicketFlow",
+  "start_url": "/validate",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f7fb",
+  "theme_color": "#2c5ea8",
+  "description": "Проверка QR-билетов, включая автономную проверку подписи"
+}

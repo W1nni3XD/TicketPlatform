@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="theme-color" content="#2c5ea8"/>
+  <link rel="manifest" href="/static/manifest.json"/>
+  <title>Проверка билетов — TicketFlow</title>
+  <style>
+    *{box-sizing:border-box}body{font-family:Arial,sans-serif;background:#edf2f8;color:#1d2939;margin:0;min-height:100vh;display:grid;place-items:center;padding:20px}.card{background:#fff;border-radius:16px;padding:28px;width:min(620px,96vw);box-shadow:0 16px 48px #16314f1a}h1{margin:0 0 7px;font-size:24px}.hint{color:#667085;font-size:14px;line-height:1.5;margin:0 0 18px}textarea{width:100%;height:82px;border:1px solid #cbd5e1;border-radius:9px;padding:12px;font-size:14px}button{margin:10px 8px 0 0;background:#1eb99c;color:#fff;border:0;border-radius:9px;padding:12px 16px;font-weight:700;cursor:pointer}button.secondary{background:#eaf0f7;color:#263b54}button:disabled{opacity:.55;cursor:wait}#result{margin-top:18px;padding:14px;border-radius:9px;display:none;font-size:14px;line-height:1.55}.ok{background:#dff7ed;color:#075b42}.bad{background:#fff0ed;color:#9b2c1f}.pending{background:#fff7da;color:#704d00}#status{font-size:12px;color:#667085;margin:0 0 12px}video{display:none;width:100%;margin-top:14px;border-radius:10px;background:#111}a{color:#2c5ea8}
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>Проверка билетов на входе</h1>
+    <p class="hint">Сканируйте QR камерой или вставьте его текст. При подключении сервер проверяет билет и отмечает его использованным. Без сети проверяется подпись, а проход ставится в очередь на синхронизацию.</p>
+    <p id="status">Проверяю соединение…</p>
+    <textarea id="payload" placeholder="TF1|номер билета|мероприятие|место|подпись"></textarea>
+    <div>
+      <button id="check" onclick="checkTicket()">Проверить билет</button>
+      <button class="secondary" onclick="startCamera()">Сканировать камерой</button>
+      <button class="secondary" onclick="syncPending()">Синхронизировать очередь</button>
+      <a href="/login">Войти</a> · <a href="/dashboard">Кабинет</a>
+    </div>
+    <video id="camera" playsinline></video>
+    <div id="result"></div>
+  </main>
+<script>
+let cameraStream = null;
+const statusEl = document.getElementById("status");
+const localKeyName = "ticketflow_ed25519_public_key";
+const usedKeyName = "ticketflow_local_used";
+const pendingKeyName = "ticketflow_pending_scans";
+function b64urlBytes(value) {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4);
+  return Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+}
+function decodePayload(payload) {
+  const p = payload.trim().split("|");
+  if (p.length !== 5 || p[0] !== "TF1" || !p[1] || !/^\d+$/.test(p[2]) || !/^\d+$/.test(p[3])) throw new Error("Неверный формат QR-кода");
+  return {parts:p, message:new TextEncoder().encode(p[1] + "|" + p[2] + "|" + p[3])};
+}
+async function getPublicKey() {
+  try {
+    const response = await fetch("/tickets/public-key");
+    if (response.ok) {
+      const data = await response.json();
+      localStorage.setItem(localKeyName, data.public_key);
+      return data.public_key;
+    }
+  } catch (_) {}
+  return localStorage.getItem(localKeyName);
+}
+async function verifyOffline(payload) {
+  const parsed = decodePayload(payload);
+  const keyText = await getPublicKey();
+  if (!keyText) throw new Error("Открытый ключ не сохранён. Подключитесь к серверу один раз перед мероприятием.");
+  if (!crypto.subtle) throw new Error("Браузер не поддерживает локальную проверку подписи.");
+  const key = await crypto.subtle.importKey("raw", b64urlBytes(keyText), {name:"Ed25519"}, false, ["verify"]);
+  const valid = await crypto.subtle.verify({name:"Ed25519"}, key, b64urlBytes(parsed.parts[4]), parsed.message);
+  if (!valid) throw new Error("Подпись QR-кода недействительна");
+  return parsed.parts;
+}
+function readList(name) { try { return JSON.parse(localStorage.getItem(name) || "[]"); } catch (_) { return []; } }
+function show(message, type) {
+  const box = document.getElementById("result");
+  box.className = type; box.textContent = message; box.style.display = "block";
+}
+async function checkTicket() {
+  const payload = document.getElementById("payload").value.trim();
+  const button = document.getElementById("check");
+  if (!payload) return show("Сначала отсканируйте или вставьте QR-код.", "bad");
+  button.disabled = true;
+  try {
+    const parts = await verifyOffline(payload);
+    const ticketNumber = parts[1];
+    if (readList(usedKeyName).includes(ticketNumber)) throw new Error("Этот билет уже отмечен на данном устройстве");
+    if (navigator.onLine) {
+      const token = localStorage.getItem("token") || "";
+      const response = await fetch("/tickets/validate", {method:"POST",headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},body:JSON.stringify({payload})});
+      const data = await response.json().catch(()=>({}));
+      if (!response.ok) {
+        const detail = data.detail;
+        throw new Error(typeof detail === "string" ? detail : (detail && detail.message) || "Сервер не подтвердил проход");
+      }
+      localStorage.setItem(usedKeyName, JSON.stringify([...readList(usedKeyName), ticketNumber]));
+      show("Проход разрешён. " + data.event_title + ", " + data.seat + " (" + data.zone + ").", "ok");
+    } else {
+      const pending = readList(pendingKeyName);
+      pending.push({payload, ticketNumber, scannedAt:new Date().toISOString()});
+      localStorage.setItem(pendingKeyName, JSON.stringify(pending));
+      localStorage.setItem(usedKeyName, JSON.stringify([...readList(usedKeyName), ticketNumber]));
+      show("Подпись действительна. Проход записан на этом устройстве; серверная синхронизация ожидает подключения к сети.", "pending");
+    }
+  } catch (error) { show("Проход не подтверждён: " + error.message, "bad"); }
+  finally { button.disabled = false; }
+}
+async function syncPending() {
+  if (!navigator.onLine) return show("Нет подключения к сети. Очередь сохранена на устройстве.", "pending");
+  const pending = readList(pendingKeyName), remain = [], outcomes = [];
+  const token = localStorage.getItem("token") || "";
+  for (const item of pending) {
+    try {
+      const response = await fetch("/tickets/validate", {method:"POST",headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},body:JSON.stringify({payload:item.payload})});
+      const data = await response.json().catch(()=>({}));
+      outcomes.push(item.ticketNumber + ": " + (response.ok ? "синхронизирован" : ((data.detail && data.detail.message) || data.detail || "отклонён")));
+    } catch (_) { remain.push(item); }
+  }
+  localStorage.setItem(pendingKeyName, JSON.stringify(remain));
+  show(outcomes.length ? outcomes.join("\n") + (remain.length ? "\nОсталось в очереди: " + remain.length : "") : "Нет ожидающих сканов.", remain.length ? "pending" : "ok");
+}
+async function startCamera() {
+  const video = document.getElementById("camera");
+  if (!("BarcodeDetector" in window)) return show("В этом браузере нет встроенного сканера QR. Используйте приложение камеры и вставьте текст QR.", "bad");
+  try {
+    const detector = new BarcodeDetector({formats:["qr_code"]});
+    cameraStream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}});
+    video.srcObject = cameraStream; video.style.display = "block"; await video.play();
+    const scan = async () => {
+      if (!cameraStream) return;
+      try {
+        const codes = await detector.detect(video);
+        if (codes.length) {
+          document.getElementById("payload").value = codes[0].rawValue;
+          stopCamera(); await checkTicket(); return;
+        }
+      } catch (_) {}
+      requestAnimationFrame(scan);
+    };
+    scan();
+  } catch (_) { show("Не удалось открыть камеру. Проверьте разрешение браузера.", "bad"); }
+}
+function stopCamera() {
+  if (cameraStream) cameraStream.getTracks().forEach(track => track.stop());
+  cameraStream = null; document.getElementById("camera").style.display = "none";
+}
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+window.addEventListener("online", syncPending);
+statusEl.textContent = navigator.onLine ? "Сеть доступна · серверная проверка активна" : "Офлайн · локальная проверка подписи";
+</script>
+</body>
+</html>
