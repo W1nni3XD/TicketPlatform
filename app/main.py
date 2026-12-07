@@ -71,6 +71,7 @@ PAGES = {
     "/return":    "return.html",
     "/login":     "login.html",
     "/register":  "register.html",
+    "/register-buyer": "register_buyer.html",
     "/register2": "register2.html",
     "/dashboard": "dashboard.html",
     "/my-tickets": "my_tickets.html",

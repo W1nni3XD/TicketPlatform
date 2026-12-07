@@ -16,7 +16,7 @@ async function pdf(id, download) {
   } catch (e) { alert('Не удалось открыть билет. Попробуйте ещё раз.'); }
 }
 async function load() {
-  if (!token) { statusBox.textContent = 'Войдите в аккаунт, чтобы увидеть билеты. '; const a=document.createElement('a'); a.href='/login'; a.textContent='Войти'; statusBox.append(a); return; }
+  if (!token) { statusBox.textContent = 'Войдите в аккаунт, чтобы увидеть билеты. '; const a=document.createElement('a'); a.href='/login'; a.textContent='Войти'; const register=document.createElement('a'); register.href='/register-buyer'; register.textContent='Зарегистрироваться'; statusBox.append(a, ' или ', register); return; }
   try {
     const res = await fetch('/tickets/mine', {headers:{Authorization:'Bearer '+token}});
     if (res.status === 401) { statusBox.textContent = 'Сессия закончилась. '; const a=document.createElement('a'); a.href='/login'; a.textContent='Войти снова'; statusBox.append(a); return; }
