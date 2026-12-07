@@ -567,10 +567,13 @@
           <input type="text" class="field-input" id="ev-venue" placeholder="Название зала или адрес"/>
         </div>
         <div class="field-group">
-          <label class="field-label">Зал (схема мест)</label>
-          <select class="field-input" id="ev-hall">
-            <option value="">— без схемы —</option>
-          </select>
+          <label class="field-label">Количество рядов (1–50) <span class="required">*</span></label>
+          <input type="number" class="field-input" id="ev-rows" min="1" max="50" step="1" placeholder="Например, 10"/>
+        </div>
+        <div class="field-group">
+          <label class="field-label">Мест в каждом ряду (1–50) <span class="required">*</span></label>
+          <input type="number" class="field-input" id="ev-seats" min="1" max="50" step="1" placeholder="Например, 20"/>
+          <small>Первые два ряда — VIP, остальные — стандарт.</small>
         </div>
         <div class="field-group">
           <label class="field-label">Цена Стандарт (руб.)</label>
@@ -832,7 +835,7 @@
     // МОДАЛКИ
     async function openModal(id) {
       document.getElementById(id).style.display = 'flex';
-      if (id === 'modal-event') await loadVenues();
+      // Схема зала задаётся при создании мероприятия.
     }
     function closeAnyModal(id) { document.getElementById(id).style.display = 'none'; }
     function closeModal()      { closeAnyModal('welcome-modal'); }
@@ -945,7 +948,11 @@
       const cityVal  = document.getElementById('ev-city').value;
       const city     = cityVal === 'other' ? document.getElementById('ev-city-custom').value.trim() : cityVal;
       const venue    = document.getElementById('ev-venue').value.trim();
-      const venueId  = document.getElementById('ev-hall').value;
+      const rows = Number(document.getElementById('ev-rows').value);
+      const seats = Number(document.getElementById('ev-seats').value);
+      if (!Number.isInteger(rows) || rows < 1 || rows > 50 || !Number.isInteger(seats) || seats < 1 || seats > 50) {
+        showToast('Укажите количество рядов и мест в ряду от 1 до 50', 'error'); return;
+      }
       const priceStd = parseFloat(document.getElementById('ev-price-std').value) || 0;
       const priceVip = parseFloat(document.getElementById('ev-price-vip').value) || 0;
       const desc     = document.getElementById('ev-desc').value.trim();
@@ -970,7 +977,7 @@
         const res = await apiFetch('/events/', {
           method: 'POST',
           body: JSON.stringify({ title, description:desc, category:cat, event_date:new Date(date).toISOString(),
-            venue_id: parseInt(venueId)||1, organizer_id:organizerId, price_standard:priceStd, price_vip:priceVip })
+            venue: {name: venue, city, total_rows: rows, seats_per_row: seats}, organizer_id:organizerId, price_standard:priceStd, price_vip:priceVip })
         });
         const data = await res.json();
         if (res.ok) {
@@ -981,7 +988,7 @@
           closeAnyModal('modal-event');
           showToast('✅ Мероприятие "'+title+'" создано и добавлено в Афишу!');
           // Сбрасываем форму
-          ['ev-title','ev-category','ev-date','ev-city','ev-venue','ev-price-std','ev-price-vip','ev-desc'].forEach(id => {
+          ['ev-title','ev-category','ev-date','ev-city','ev-venue','ev-rows','ev-seats','ev-price-std','ev-price-vip','ev-desc'].forEach(id => {
             const el = document.getElementById(id); if(el) el.value='';
           });
           document.getElementById('ev-city-custom').style.display='none';

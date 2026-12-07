@@ -9,12 +9,19 @@ from app.routers.auth import require_organizer
 
 router = APIRouter(prefix="/events", tags=["events"])
 
+class VenueInput(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    city: str = Field("", max_length=100)
+    total_rows: int = Field(..., ge=1, le=50)
+    seats_per_row: int = Field(..., ge=1, le=50)
+
 class EventCreate(BaseModel):
     title:          str
     description:    Optional[str] = ""
     category:       Optional[str] = "Концерт"
     event_date:     datetime
-    venue_id:       int
+    venue_id:       Optional[int] = None
+    venue:          Optional[VenueInput] = None
     organizer_id:   Optional[int] = None   # игнорируется: организатор берётся из токена
     price_standard: float = Field(0, ge=0)
     price_vip:      float = Field(0, ge=0)
@@ -94,16 +101,27 @@ def get_event(event_id: int, db: Session = Depends(get_db)):
 @router.post("/")
 def create_event(data: EventCreate, db: Session = Depends(get_db),
                  user: models.User = Depends(require_organizer)):
-    venue = db.query(models.Venue).filter(models.Venue.id == data.venue_id).first()
-    if not venue:
-        raise HTTPException(status_code=404, detail="Зал не найден")
+    if data.venue:
+        venue = models.Venue(name=data.venue.name, city=data.venue.city, address="",
+                             total_rows=data.venue.total_rows, seats_per_row=data.venue.seats_per_row,
+                             created_by=user.id)
+        db.add(venue)
+        db.flush()
+        for row in range(1, data.venue.total_rows + 1):
+            for seat in range(1, data.venue.seats_per_row + 1):
+                db.add(models.Seat(venue_id=venue.id, row_number=row, seat_number=seat,
+                                   zone="VIP" if row <= 2 else "Стандарт"))
+    else:
+        venue = db.query(models.Venue).filter(models.Venue.id == data.venue_id).first()
+        if not venue:
+            raise HTTPException(status_code=404, detail="Зал не найден")
 
     event = models.Event(
         title          = data.title,
         description    = data.description,
         category       = data.category,
         event_date     = data.event_date,
-        venue_id       = data.venue_id,
+        venue_id       = venue.id,
         organizer_id   = user.id,
         price_standard = data.price_standard,
         price_vip      = data.price_vip,
