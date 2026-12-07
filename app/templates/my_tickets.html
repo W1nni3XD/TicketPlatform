@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Мои билеты — TicketFlow</title>
+<style>body{margin:0;font-family:Arial,sans-serif;background:#f4f7fa;color:#17243b}header{background:#101d3b;padding:18px 6%;display:flex;justify-content:space-between;align-items:center}header a{color:white;text-decoration:none}main{max-width:900px;margin:42px auto;padding:0 20px}h1{margin-bottom:8px}.hint{color:#657184}.ticket{background:white;border-radius:14px;padding:22px;margin:16px 0;box-shadow:0 4px 20px #16273d14}.ticket h2{margin:0 0 12px;font-size:21px}.ticket p{margin:8px 0;color:#4d5d70}.actions{display:flex;gap:10px;margin-top:18px}button,.button{border:0;background:#12b99d;color:white;border-radius:7px;padding:10px 16px;cursor:pointer;font-size:14px}button.secondary{background:#e6f6f3;color:#087663}#status{color:#657184}</style></head>
+<body><header><a href="/">TicketFlow — на главную</a><a href="/afisha">Афиша</a></header><main><h1>Мои билеты</h1><p class="hint">Здесь находятся билеты из оплаченных заказов.</p><p id="status">Загружаем билеты...</p><div id="tickets"></div></main>
+<script>
+const token = localStorage.getItem('token');
+const statusBox = document.getElementById('status');
+async function pdf(id, download) {
+  try {
+    const res = await fetch('/tickets/mine/' + encodeURIComponent(id) + '/pdf', {headers:{Authorization:'Bearer '+token}});
+    if (!res.ok) throw new Error();
+    const blob = await res.blob(); const url = URL.createObjectURL(blob);
+    const link = document.createElement('a'); link.href = url;
+    if (download) link.download = 'tickets.pdf'; else { link.target = '_blank'; link.rel = 'noopener'; }
+    document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) { alert('Не удалось открыть билет. Попробуйте ещё раз.'); }
+}
+async function load() {
+  if (!token) { statusBox.textContent = 'Войдите в аккаунт, чтобы увидеть билеты. '; const a=document.createElement('a'); a.href='/login'; a.textContent='Войти'; statusBox.append(a); return; }
+  try {
+    const res = await fetch('/tickets/mine', {headers:{Authorization:'Bearer '+token}});
+    if (res.status === 401) { statusBox.textContent = 'Сессия закончилась. '; const a=document.createElement('a'); a.href='/login'; a.textContent='Войти снова'; statusBox.append(a); return; }
+    if (!res.ok) throw new Error();
+    const tickets = await res.json(); statusBox.textContent = tickets.length ? '' : 'У вас пока нет билетов.';
+    const container = document.getElementById('tickets');
+    tickets.forEach(t => {
+      const card=document.createElement('article'); card.className='ticket';
+      const title=document.createElement('h2'); title.textContent=t.event; card.append(title);
+      const details=[new Date(t.date).toLocaleString('ru-RU'), [t.city,t.venue].filter(Boolean).join(', '), 'Ряд '+t.row+', место '+t.seat+(t.zone?' · '+t.zone:''), 'Билет № '+t.number, 'Статус: '+({valid:'действителен',used:'использован',cancelled:'отменён'}[t.status] || t.status)];
+      details.forEach(text=>{const p=document.createElement('p'); p.textContent=text; card.append(p)});
+      const actions=document.createElement('div'); actions.className='actions';
+      const open=document.createElement('button'); open.textContent='Открыть PDF'; open.onclick=()=>pdf(t.id,false);
+      const save=document.createElement('button'); save.className='secondary'; save.textContent='Скачать PDF'; save.onclick=()=>pdf(t.id,true);
+      actions.append(open,save); card.append(actions); container.append(card);
+    });
+  } catch(e) { statusBox.textContent='Не удалось загрузить билеты. Обновите страницу и попробуйте снова.'; }
+}
+load();
+</script></body></html>

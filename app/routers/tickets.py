@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.database import get_db
-from app.routers.auth import require_organizer
+from app.routers.auth import require_organizer, get_current_user
 from app.services import tickets as ticket_service
 
 router = APIRouter(prefix="/tickets", tags=["tickets"])
@@ -49,6 +49,32 @@ def ticket_pdf(ticket_number: str, email: str, db: Session = Depends(get_db)):
     pdf = ticket_service.build_pdf(items)
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="{ticket_number}.pdf"'})
+
+
+@router.get('/mine')
+def my_tickets(db: Session = Depends(get_db), user: models.User = Depends(get_current_user)):
+    rows = (db.query(models.Ticket, models.Event, models.Venue, models.Seat)
+            .join(models.Order, models.Ticket.order_id == models.Order.id)
+            .join(models.Event, models.Ticket.event_id == models.Event.id)
+            .join(models.Venue, models.Event.venue_id == models.Venue.id)
+            .join(models.Seat, models.Ticket.seat_id == models.Seat.id)
+            .filter(models.Order.buyer_id == user.id, models.Order.status == 'paid')
+            .order_by(models.Event.event_date.desc(), models.Ticket.id.desc()).all())
+    return [{'id': t.id, 'number': t.ticket_number, 'status': t.status,
+             'event': e.title, 'date': e.event_date.isoformat(),
+             'venue': v.name, 'city': v.city, 'row': s.row_number,
+             'seat': s.seat_number, 'zone': s.zone} for t, e, v, s in rows]
+
+
+@router.get('/mine/{ticket_id}/pdf')
+def my_ticket_pdf(ticket_id: int, db: Session = Depends(get_db),
+                  user: models.User = Depends(get_current_user)):
+    ticket = (db.query(models.Ticket).join(models.Order, models.Ticket.order_id == models.Order.id)
+              .filter(models.Ticket.id == ticket_id, models.Order.buyer_id == user.id,
+                      models.Order.status == 'paid').first())
+    if not ticket:
+        raise HTTPException(status_code=404, detail='Билет не найден')
+    return ticket_pdf(ticket.ticket_number, user.email, db)
 
 
 # ── POST /tickets/validate — проверка билета на входе ──

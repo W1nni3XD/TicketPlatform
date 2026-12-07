@@ -73,6 +73,7 @@ PAGES = {
     "/register":  "register.html",
     "/register2": "register2.html",
     "/dashboard": "dashboard.html",
+    "/my-tickets": "my_tickets.html",
     "/validate":  "validate.html",
     "/sales-management": "sales.html",
 }

@@ -85,7 +85,7 @@ async function handleLogin() {
 
     if (response.ok) {
       localStorage.setItem('token', data.access_token);
-      window.location.href = '/dashboard';
+      window.location.href = data.role === 'buyer' ? '/my-tickets' : '/dashboard';
     } else {
       showError('Неверный логин или пароль');
     }
